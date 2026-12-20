@@ -16,7 +16,8 @@ from utils.excel_importer import (
     find_cwmoney_files, get_latest_cwmoney_file,
     load_cwmoney_from_uploaded_file, load_cwmoney_from_google_sheets,
     load_budget_from_uploaded_file, parse_cwmoney_dataframe,
-    BUDGET_EXCEL_PATH, DATA_DIR, IS_CLOUD
+    BUDGET_EXCEL_PATH, DATA_DIR, IS_CLOUD,
+    BUDGETS_DIR, get_available_budget_years, resolve_budget_for_year,
 )
 from utils.charts import (
     create_budget_vs_actual_chart, create_expense_pie_chart,
@@ -30,7 +31,6 @@ from utils.cloud_sync import (
     update_last_sync_time, validate_google_sheets_url
 )
 from utils.drive_sync import get_latest_csv_dataframe, get_latest_xml_dataframe
-from utils.xml_importer import inspect_and_repair_xml_bytes
 
 # ─── 頁面設定 ──────────────────────────────────────────────
 st.set_page_config(
@@ -123,18 +123,20 @@ st.markdown("""
 
 
 # ─── 載入資料（快取）─────────────────────────────────────────
-def _get_budget_file_mtime() -> float:
-    """取得預算檔案的修改時間，用於快取失效判斷"""
-    if os.path.exists(BUDGET_EXCEL_PATH):
-        return os.path.getmtime(BUDGET_EXCEL_PATH)
+def _get_budget_file_mtime(filepath: str) -> float:
+    """取得指定預算檔案的修改時間，用於快取失效判斷。"""
+    if filepath and os.path.exists(filepath):
+        return os.path.getmtime(filepath)
     return 0.0
 
+
 @st.cache_data
-def load_budget(_file_mtime: float = 0.0):
-    """載入預算表（快取，檔案更新時自動重新載入）"""
-    if os.path.exists(BUDGET_EXCEL_PATH):
-        return load_budget_from_excel()
+def load_budget(filepath: str, _file_mtime: float = 0.0):
+    """載入指定年度預算表（檔案更新時自動重新載入）。"""
+    if filepath and os.path.exists(filepath):
+        return load_budget_from_excel(filepath)
     return None
+
 
 @st.cache_data
 def load_records_local(filepath: str, year: int, month: int):
@@ -178,8 +180,6 @@ def calc_cumulative_balance(all_records: list, up_to_year: int, up_to_month: int
                 total -= r["amount"]
     return total
 
-budget_data = load_budget(_file_mtime=_get_budget_file_mtime())
-
 # ─── 側邊欄 ──────────────────────────────────────────────
 with st.sidebar:
     st.title("💰 Alan's 收支管理")
@@ -194,6 +194,67 @@ with st.sidebar:
         selected_month = st.selectbox("📅 月份", range(1, 13),
                                       index=today.month - 1, key="month",
                                       format_func=lambda x: f"{x} 月")
+
+    st.markdown("---")
+
+    # ── 年度預算管理 ──
+    st.markdown("#### 📊 年度預算")
+    budget_overrides = st.session_state.setdefault("budget_overrides", {})
+
+    with st.expander("上傳或更新年度預算"):
+        budget_year_options = list(range(2026, max(today.year + 3, 2028)))
+        if selected_year not in budget_year_options:
+            budget_year_options.append(selected_year)
+            budget_year_options = sorted(set(budget_year_options))
+
+        budget_upload_year = st.selectbox(
+            "預算年度",
+            budget_year_options,
+            index=budget_year_options.index(selected_year),
+            key="budget_upload_year"
+        )
+        budget_file = st.file_uploader(
+            "選擇預算 Excel",
+            type=["xlsx", "xls"],
+            key="budget_upload_file"
+        )
+
+        preview_budget = None
+        if budget_file:
+            try:
+                preview_budget = load_budget_from_uploaded_file(budget_file.getvalue())
+                preview_total = sum(c["budget"] for c in preview_budget["categories"])
+                st.success(f"✅ 已預覽 {len(preview_budget['categories'])} 筆分類，總預算 ${preview_total:,.0f}")
+            except Exception as e:
+                st.error(f"❌ 預算表格式錯誤：{e}")
+
+        if preview_budget and st.button("💾 儲存此年度預算", key="save_budget_year"):
+            os.makedirs(BUDGETS_DIR, exist_ok=True)
+            target_path = os.path.join(BUDGETS_DIR, f"{budget_upload_year}.xlsx")
+            with open(target_path, "wb") as f:
+                f.write(budget_file.getvalue())
+            budget_overrides[int(budget_upload_year)] = preview_budget
+            st.cache_data.clear()
+            st.success(f"已儲存 {budget_upload_year} 年度預算")
+            st.rerun()
+
+    budget_override = budget_overrides.get(int(selected_year))
+    if budget_override:
+        budget_data = budget_override
+        budget_used_year = int(selected_year)
+        budget_fallback = False
+        budget_source_label = f"本次上傳：{selected_year} 年預算"
+    else:
+        budget_path, budget_used_year, budget_fallback = resolve_budget_for_year(selected_year)
+        budget_mtime = _get_budget_file_mtime(budget_path)
+        budget_data = load_budget(budget_path, budget_mtime)
+        budget_source_label = (
+            os.path.basename(budget_path) if budget_path and os.path.exists(budget_path)
+            else "找不到年度預算"
+        )
+
+    if budget_fallback:
+        st.info(f"ℹ️ 尚未找到 {selected_year} 年預算，暫時沿用 {budget_used_year} 年預算")
 
     st.markdown("---")
 
@@ -323,54 +384,6 @@ with st.sidebar:
         st.markdown("#### Google Drive 自動同步設定")
         st.info("1. 本地端：上傳 credentials.json 並輸入 Folder ID，會自動記住。\n2. 雲端部署：請將 Service Account JSON 內容貼到 .streamlit/secrets.toml 的 gdrive_credentials 欄位，folder_id 也寫入 gdrive_folder_id 欄位，App 會自動偵測。\n\n如兩者皆有，優先使用 secrets。")
 
-        # ── XML 預檢/修復工具（上傳前）──
-        with st.expander("🩹 上傳前自動檢查並修復 XML"):
-            st.caption("先檢查 CWMoney XML 是否有不合法字元（例如未轉義的 &），可直接下載修復版再上傳到 Google Drive。")
-            xml_check_file = st.file_uploader(
-                "選擇要檢查的 XML 檔案",
-                type=["xml"],
-                key="xml_precheck_upload"
-            )
-
-            if xml_check_file and st.button("🧪 檢查並修復 XML", key="xml_precheck_btn"):
-                xml_bytes = xml_check_file.read()
-                repaired_bytes, report = inspect_and_repair_xml_bytes(xml_bytes)
-                st.session_state["xml_repair_result"] = {
-                    "filename": xml_check_file.name,
-                    "repaired_bytes": repaired_bytes,
-                    "report": report,
-                }
-
-            xml_repair_result = st.session_state.get("xml_repair_result")
-            if xml_repair_result:
-                report = xml_repair_result["report"]
-                if report["original_valid"]:
-                    st.success("✅ 原始 XML 格式正常，不需要修復")
-                else:
-                    st.warning(f"⚠️ 原始 XML 格式異常：{report['original_error']}")
-
-                st.caption(
-                    f"修復內容：未轉義 & 取代 {report['replaced_amp_count']} 次，"
-                    f"非法控制字元移除 {report['removed_control_count']} 次"
-                )
-
-                if report["repaired_valid"]:
-                    original_name = xml_repair_result["filename"]
-                    if original_name.lower().endswith(".xml"):
-                        fixed_name = original_name[:-4] + "_fixed.xml"
-                    else:
-                        fixed_name = original_name + "_fixed.xml"
-
-                    st.download_button(
-                        "⬇️ 下載修復後 XML",
-                        data=xml_repair_result["repaired_bytes"],
-                        file_name=fixed_name,
-                        mime="application/xml",
-                        key="xml_repair_download_btn"
-                    )
-                else:
-                    st.error(f"❌ 自動修復後仍無法解析：{report['repaired_error']}")
-
         # 1. 先檢查 st.secrets（雲端部署推薦）
         cred_bytes = None
         folder_id = ""
@@ -442,7 +455,7 @@ with st.sidebar:
             st.info("請上傳 credentials.json 並輸入 Folder ID，或已自動載入本地/雲端設定")
 
     if budget_data:
-        budget_name = os.path.basename(BUDGET_EXCEL_PATH) if os.path.exists(BUDGET_EXCEL_PATH) else "已上傳的預算表"
+        budget_name = budget_source_label
         st.caption(f"📊 預算表：{budget_name}")
 
     st.markdown("---")
@@ -754,7 +767,7 @@ with tab2:
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 with tab3:
     st.header("💰 每月預算總表")
-    _budget_label = os.path.basename(BUDGET_EXCEL_PATH) if os.path.exists(BUDGET_EXCEL_PATH) else "已上傳的預算表"
+    _budget_label = budget_source_label
     st.caption(f"資料來源：{_budget_label}")
 
     if not budget_data:

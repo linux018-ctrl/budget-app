@@ -21,13 +21,20 @@ _LOCAL_DATA_DIR = r"C:\Users\CHIUAL\Documents\Alan's budget"
 IS_CLOUD = not os.path.exists(_LOCAL_DATA_DIR)
 DATA_DIR = _LOCAL_DATA_DIR if not IS_CLOUD else _BUNDLED_DATA_DIR
 
-# 預算表路徑（依環境決定）
-_BUDGET_FILENAME = "2026 New Monthly Budge.xlsx"
-BUDGET_EXCEL_PATH = os.path.join(DATA_DIR, _BUDGET_FILENAME)
+# 年度預算檔案目錄
+_BUDGETS_DIR = os.path.join(_BUNDLED_DATA_DIR, "budgets")
+BUDGETS_DIR = _BUDGETS_DIR
 
-# 如果本機沒有但 bundled 有，也用 bundled
-if not os.path.exists(BUDGET_EXCEL_PATH) and os.path.exists(os.path.join(_BUNDLED_DATA_DIR, _BUDGET_FILENAME)):
-    BUDGET_EXCEL_PATH = os.path.join(_BUNDLED_DATA_DIR, _BUDGET_FILENAME)
+# 向後相容：預設 2026 預算表
+_BUDGET_FILENAME = "2026.xlsx"
+LEGACY_BUDGET_FILENAME = "2026 New Monthly Budge.xlsx"
+BUDGET_EXCEL_PATH = os.path.join(BUDGETS_DIR, _BUDGET_FILENAME)
+if not os.path.exists(BUDGET_EXCEL_PATH):
+    legacy_path = os.path.join(DATA_DIR, LEGACY_BUDGET_FILENAME)
+    if os.path.exists(legacy_path):
+        BUDGET_EXCEL_PATH = legacy_path
+    elif os.path.exists(os.path.join(_BUNDLED_DATA_DIR, LEGACY_BUDGET_FILENAME)):
+        BUDGET_EXCEL_PATH = os.path.join(_BUNDLED_DATA_DIR, LEGACY_BUDGET_FILENAME)
 
 # cwmoney 匯出檔的檔名前綴模式（用來自動偵測）
 CWMONEY_FILE_PATTERN = "cwmoney_ex2_db_CSV_*.xlsx"
@@ -93,12 +100,49 @@ def load_budget_from_excel(filepath: str = BUDGET_EXCEL_PATH) -> dict:
     wb = openpyxl.load_workbook(filepath, data_only=True)
 
     # ── 讀取主預算表 ──
-    ws = wb['2026 New Monthly budge_Alan']
+    # 優先尋找含「預算」或「budge」的工作表，否則使用第一張工作表。
+    ws = None
+    for sheet_name in wb.sheetnames:
+        normalized = sheet_name.lower()
+        if 'budge' in normalized or '預算' in sheet_name:
+            ws = wb[sheet_name]
+            break
+    if ws is None:
+        ws = wb.worksheets[0]
+
+    # 相容舊版固定欄位名稱與新版標題行
+    header_row = list(ws.iter_rows(min_row=1, max_row=1, values_only=True))[0]
+    headers = [str(v).strip() if v is not None else "" for v in header_row]
+
+    def header_index(*names):
+        for name in names:
+            if name in headers:
+                return headers.index(name)
+        return None
+
+    project_idx = header_index("專案")
+    main_idx = header_index("主分類")
+    sub_idx = header_index("子分類")
+    type_idx = header_index("支出類別", "支出類型")
+    amount_idx = header_index("預算支出", "預算支出_new", "預算金額")
+
+    if None in (project_idx, main_idx, sub_idx, type_idx, amount_idx):
+        wb.close()
+        raise ValueError("預算表欄位不完整，需要：專案、主分類、子分類、支出類別、預算支出")
+
     categories = []
     structure = {}
 
     for row in ws.iter_rows(min_row=2, max_row=ws.max_row, values_only=True):
-        project, main_cat, sub_cat, expense_type, budget_amount = row[:5]
+        if len(row) <= amount_idx:
+            continue
+
+        project = row[project_idx]
+        main_cat = row[main_idx]
+        sub_cat = row[sub_idx]
+        expense_type = row[type_idx]
+        budget_amount = row[amount_idx]
+
         if not project or not main_cat or not sub_cat:
             continue
 
@@ -112,7 +156,6 @@ def load_budget_from_excel(filepath: str = BUDGET_EXCEL_PATH) -> dict:
             "budget": float(budget_amount)
         })
 
-        # 建立階層結構
         proj = str(project).strip()
         main = str(main_cat).strip()
         sub = str(sub_cat).strip()
@@ -456,12 +499,11 @@ def load_cwmoney_from_uploaded_file(file_bytes: bytes,
 
 def load_budget_from_uploaded_file(file_bytes: bytes) -> dict:
     """
-    從上傳的預算表 Excel 解析預算結構
-    格式同 load_budget_from_excel 的回傳值
+    從上傳的預算表 Excel 解析預算結構。
+    支援依標題名稱解析，不再寫死工作表名稱或欄位位置。
     """
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
 
-    # 尋找主預算表 sheet
     budget_sheet = None
     for name in wb.sheetnames:
         if 'budge' in name.lower() or '預算' in name:
@@ -471,31 +513,60 @@ def load_budget_from_uploaded_file(file_bytes: bytes) -> dict:
         budget_sheet = wb.sheetnames[0]
 
     ws = wb[budget_sheet]
+    header_row = list(ws.iter_rows(min_row=1, max_row=1, values_only=True))[0]
+    headers = [str(v).strip() if v is not None else "" for v in header_row]
+
+    def header_index(*names):
+        for name in names:
+            if name in headers:
+                return headers.index(name)
+        return None
+
+    project_idx = header_index("專案")
+    main_idx = header_index("主分類")
+    sub_idx = header_index("子分類")
+    type_idx = header_index("支出類別", "支出類型")
+    amount_idx = header_index("預算支出", "預算支出_new", "預算金額")
+
+    if None in (project_idx, main_idx, sub_idx, type_idx, amount_idx):
+        wb.close()
+        raise ValueError("預算表欄位不完整，需要：專案、主分類、子分類、支出類別、預算支出")
+
     categories = []
     structure = {}
 
     for row in ws.iter_rows(min_row=2, max_row=ws.max_row, values_only=True):
-        project, main_cat, sub_cat, expense_type, budget_amount = row[:5]
+        if len(row) <= amount_idx:
+            continue
+        project = row[project_idx]
+        main_cat = row[main_idx]
+        sub_cat = row[sub_idx]
+        expense_type = row[type_idx]
+        budget_amount = row[amount_idx]
         if not project or not main_cat or not sub_cat:
             continue
+
         budget_amount = budget_amount or 0
+        project = str(project).strip()
+        main_cat = str(main_cat).strip()
+        sub_cat = str(sub_cat).strip()
+        expense_type = str(expense_type).strip() if expense_type else "變動支出"
+
         categories.append({
-            "project": str(project).strip(),
-            "main_category": str(main_cat).strip(),
-            "sub_category": str(sub_cat).strip(),
-            "expense_type": str(expense_type).strip() if expense_type else "變動支出",
+            "project": project,
+            "main_category": main_cat,
+            "sub_category": sub_cat,
+            "expense_type": expense_type,
             "budget": float(budget_amount)
         })
-        proj = str(project).strip()
-        main = str(main_cat).strip()
-        sub = str(sub_cat).strip()
-        if proj not in structure:
-            structure[proj] = {}
-        if main not in structure[proj]:
-            structure[proj][main] = {}
-        structure[proj][main][sub] = {
+
+        if project not in structure:
+            structure[project] = {}
+        if main_cat not in structure[project]:
+            structure[project][main_cat] = {}
+        structure[project][main_cat][sub_cat] = {
             "budget": float(budget_amount),
-            "type": str(expense_type).strip() if expense_type else "變動支出"
+            "type": expense_type
         }
 
     sub_category_mapping = {}
@@ -758,3 +829,58 @@ def get_cwmoney_monthly_summary(records: list, budget_data: dict) -> dict:
         "income_count": len(income_records),
         "expense_type_breakdown": expense_type_breakdown
     }
+
+
+def get_available_budget_years() -> list:
+    """取得已提供的年度預算年份（依檔案名稱 YYYY.xlsx）。"""
+    os.makedirs(BUDGETS_DIR, exist_ok=True)
+    years = []
+    for filename in os.listdir(BUDGETS_DIR):
+        if filename.lower().endswith(".xlsx"):
+            stem = os.path.splitext(filename)[0]
+            if stem.isdigit() and len(stem) == 4:
+                years.append(int(stem))
+    return sorted(set(years))
+
+
+def resolve_budget_for_year(year: int) -> tuple:
+    """
+    決定指定年份應使用的預算檔。
+
+    回傳：(filepath, used_year, is_fallback)
+    - 2026 含以前：使用 2026
+    - 找到同年份檔案：直接使用
+    - 找不到同年份：沿用不高於指定年份的最近年度
+    - 完全沒有年度檔案：回傳 (None, None, False)
+    """
+    year = int(year)
+    available = get_available_budget_years()
+
+    if not available:
+        return None, None, False
+
+    # 歷史年份統一使用 2026；即使未來有 2025 檔案也不向下使用
+    target_year = max(2026, year)
+    eligible = [y for y in available if y <= target_year]
+    if eligible:
+        used_year = max(eligible)
+    else:
+        used_year = available[0]
+
+    filepath = os.path.join(BUDGETS_DIR, f"{used_year}.xlsx")
+    is_fallback = used_year != year
+
+    # 找不到 budgets/2026.xlsx 時，向後相容舊檔
+    if not os.path.exists(filepath) and used_year == 2026:
+        if os.path.exists(BUDGET_EXCEL_PATH):
+            filepath = BUDGET_EXCEL_PATH
+
+    return filepath, used_year, is_fallback
+
+
+def load_budget_for_year(year: int) -> dict:
+    """載入指定年份對應的預算資料。"""
+    filepath, _, _ = resolve_budget_for_year(year)
+    if filepath and os.path.exists(filepath):
+        return load_budget_from_excel(filepath)
+    return None

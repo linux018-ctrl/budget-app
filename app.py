@@ -17,7 +17,7 @@ from utils.excel_importer import (
     load_cwmoney_from_uploaded_file, load_cwmoney_from_google_sheets,
     load_budget_from_uploaded_file, parse_cwmoney_dataframe,
     BUDGET_EXCEL_PATH, DATA_DIR, IS_CLOUD,
-    BUDGETS_DIR, get_available_budget_years, resolve_budget_for_year,
+    BUDGETS_DIR, resolve_budget_for_year,
 )
 from utils.charts import (
     create_budget_vs_actual_chart, create_expense_pie_chart,

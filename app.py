@@ -32,6 +32,7 @@ from utils.cloud_sync import (
 )
 from utils.drive_sync import get_latest_csv_dataframe, get_latest_xml_dataframe
 from utils.budget_health_view import render_budget_health
+from utils.household_ratios_view import render_household_ratios
 from utils.cashflow_planning_view import render_cashflow_planning
 from utils.monthly_insights_view import render_monthly_insights
 
@@ -857,6 +858,9 @@ with tab3:
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 with tab4:
     st.header(f"📈 {selected_year}年{selected_month}月 深入分析")
+
+    render_household_ratios(all_records, selected_year, selected_month, budget_overrides)
+    st.divider()
 
     if not summary:
         st.info("📭 尚無資料可分析")

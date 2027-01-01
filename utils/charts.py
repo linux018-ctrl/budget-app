@@ -78,6 +78,29 @@ def create_health_monthly_comparison_chart(monthly_data: list) -> go.Figure:
     return fig
 
 
+def create_household_ratio_chart(monthly_data: list) -> go.Figure:
+    """建立家庭財務三率的逐月趨勢圖；收入為零的月份留白。"""
+    fig = go.Figure()
+    series = [("可運用率", "available", "#7b84db"), ("生活結餘率", "living", "#39a6a2"),
+              ("未分配結餘率", "unallocated", "#d97562")]
+    months = [row["month"] for row in monthly_data]
+    for label, key, color in series:
+        values = [None if row["rates"][key] is None else row["rates"][key] * 100 for row in monthly_data]
+        fig.add_trace(go.Scatter(
+            x=months, y=values, name=label, mode="lines+markers",
+            line=dict(color=color, width=2), connectgaps=False,
+            hovertemplate="%{x}<br>" + label + "：%{y:.1f}%<extra></extra>",
+        ))
+    fig.update_layout(
+        height=320, margin=dict(l=12, r=12, t=35, b=20),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        yaxis=dict(title="占收入 %", gridcolor="rgba(120,130,150,0.15)", zeroline=True),
+        xaxis=dict(title=None, type="category"), hovermode="x unified",
+    )
+    return fig
+
+
 def create_budget_vs_actual_chart(budget_vs_actual: dict, title: str = "📊 預算 vs 實際支出") -> go.Figure:
     """建立預算 vs 實際支出的水平長條圖"""
     if not budget_vs_actual:

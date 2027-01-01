@@ -31,6 +31,47 @@ def get_health_monthly_comparison(result: dict) -> list[dict]:
     ]
 
 
+def build_budget_index(budget: dict) -> tuple[dict, dict, dict]:
+    """建立預算分類索引；同一專案、主分類與子分類重複時拒絕分析。"""
+    categories = {}
+    by_sub = defaultdict(list)
+    for cat in budget.get("categories", []):
+        key = (cat["project"], cat["main_category"], cat["sub_category"])
+        if key in categories:
+            raise ValueError("預算表有重複的專案、主分類與子分類組合，請先檢查預算表。")
+        categories[key] = cat
+        by_sub[cat["sub_category"]].append(key)
+
+    mapped_names = defaultdict(set)
+    for budget_sub, names in budget.get("sub_category_mapping", {}).items():
+        for name in names:
+            mapped_names[name].add(budget_sub)
+    return categories, by_sub, mapped_names
+
+
+def classify_expense_record(record: dict, year: int, categories: dict, by_sub: dict,
+                            mapped_names: dict, manual_index: dict) -> tuple[tuple | None, str]:
+    """回傳 (預算分類鍵, 未對應原因)；無法唯一對應時不猜測，鍵為 None。"""
+    main_name = record.get("main_category", "") or ""
+    name = record.get("sub_category", "") or ""
+    rule = manual_index.get((year, main_name, name))
+    if rule is not None:
+        target_key = (rule["target_project"], rule["target_main"], rule["target_sub"])
+        if target_key in categories:
+            return target_key, ""
+        return None, "手動對應的預算項目已不存在"
+
+    targets = mapped_names.get(name, {name})
+    if len(targets) != 1:
+        return None, "存在多個可能的預算對應"
+    candidates = [key for target in targets for key in by_sub.get(target, [])]
+    if not candidates:
+        return None, "找不到預算對應"
+    if len(candidates) != 1:
+        return None, "存在多個可能的預算對應"
+    return candidates[0], ""
+
+
 def analyze_budget_health(records: list, budgets_by_year: dict, months: list[str],
                           manual_mappings: list | None = None) -> dict:
     """比較有收支紀錄且有預算的月份，轉帳和儲蓄分類不納入支出排名。
@@ -60,45 +101,21 @@ def analyze_budget_health(records: list, budgets_by_year: dict, months: list[str
 
     for month in analyzed_months:
         budget = budgets_by_year[int(month[:4])]
-        categories = {}
-        by_sub = defaultdict(list)
-        for cat in budget.get("categories", []):
-            key = (cat["project"], cat["main_category"], cat["sub_category"])
-            if key in categories:
-                raise ValueError("預算表有重複的專案、主分類與子分類組合，請先檢查預算表。")
-            categories[key] = cat
-            by_sub[cat["sub_category"]].append(key)
-
-        mapped_names = defaultdict(set)
-        for budget_sub, names in budget.get("sub_category_mapping", {}).items():
-            for name in names:
-                mapped_names[name].add(budget_sub)
+        categories, by_sub, mapped_names = build_budget_index(budget)
 
         actuals = defaultdict(float)
         for record in monthly_records[month]:
             if record.get("type") != "支出":
                 continue
-            main_name = record.get("main_category", "") or ""
-            name = record.get("sub_category", "") or ""
-            rule = manual_index.get((int(month[:4]), main_name, name))
-            if rule is not None:
-                target_key = (rule["target_project"], rule["target_main"], rule["target_sub"])
-                candidates = [target_key] if target_key in categories else []
-                reason = "手動對應的預算項目已不存在" if not candidates else ""
-            else:
-                targets = mapped_names.get(name, {name})
-                candidates = [key for target in targets for key in by_sub.get(target, [])]
-                reason = "找不到預算對應" if not candidates else "存在多個可能的預算對應"
-                if len(targets) != 1:
-                    candidates = []
-                    reason = "存在多個可能的預算對應"
+            key, reason = classify_expense_record(
+                record, int(month[:4]), categories, by_sub, mapped_names, manual_index)
             amount = float(record.get("amount", 0) or 0)
-            if len(candidates) != 1:
-                label = (int(month[:4]), main_name, name, reason)
+            if key is None:
+                label = (int(month[:4]), record.get("main_category", "") or "",
+                         record.get("sub_category", "") or "", reason)
                 unmatched[label]["amount"] += amount
                 unmatched[label]["count"] += 1
                 continue
-            key = candidates[0]
             if categories[key].get("expense_type") == "儲蓄支出":
                 savings_actual += amount
             else:

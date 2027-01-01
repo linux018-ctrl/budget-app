@@ -14,24 +14,8 @@ def _show_categories(rows: list, columns: dict, alt: str, column_config: dict | 
     st.dataframe(frame, hide_index=True, width="stretch", alt=alt, column_config=column_config)
 
 
-def render_budget_health(all_records: list, year: int, month: int, overrides: dict) -> None:
-    """依側邊欄的資料來源與年月顯示健檢。"""
-    st.caption("BUDGET INSIGHTS  /  收支規劃")
-    st.header("🩺 預算健檢")
-    st.caption("掌握預算差距、支出趨勢，找出下一步值得關注的分類。")
-    count = st.segmented_control(
-        "分析期間", [3, 6, 12], default=6, required=True,
-        format_func=lambda value: f"近 {value} 個月", key="health_month_count",
-    )
-    months = get_health_months(year, month, count)
-    st.caption(f"分析區間：{months[0]} — {months[-1]}  ·  以側邊欄選取的月份為終點")
-    st.caption("僅比較有收支紀錄且有預算的月份；資料不完整或當月尚未結束時，結果可能偏低。")
-
-    if not all_records:
-        st.info("尚無記帳資料，請先選擇資料來源或上傳記帳檔案。")
-        render_category_mapping_manager([], {})
-        return
-
+def load_budgets_for_months(months: list[str], overrides: dict) -> tuple[dict, list, list]:
+    """載入期間內各年度預算，回傳 (預算, 提示, 錯誤)。"""
     budgets = {}
     notes = []
     errors = []
@@ -50,6 +34,28 @@ def render_budget_health(all_records: list, year: int, month: int, overrides: di
                     notes.append(f"{selected_year} 年使用 {budget_year} 年預算")
         except Exception as exc:
             errors.append(f"{selected_year} 年預算無法載入：{exc}")
+    return budgets, notes, errors
+
+
+def render_budget_health(all_records: list, year: int, month: int, overrides: dict) -> None:
+    """依側邊欄的資料來源與年月顯示健檢。"""
+    st.caption("BUDGET INSIGHTS  /  收支規劃")
+    st.header("🩺 預算健檢")
+    st.caption("掌握預算差距、支出趨勢，找出下一步值得關注的分類。")
+    count = st.segmented_control(
+        "分析期間", [3, 6, 12], default=6, required=True,
+        format_func=lambda value: f"近 {value} 個月", key="health_month_count",
+    )
+    months = get_health_months(year, month, count)
+    st.caption(f"分析區間：{months[0]} — {months[-1]}  ·  以側邊欄選取的月份為終點")
+    st.caption("僅比較有收支紀錄且有預算的月份；資料不完整或當月尚未結束時，結果可能偏低。")
+
+    if not all_records:
+        st.info("尚無記帳資料，請先選擇資料來源或上傳記帳檔案。")
+        render_category_mapping_manager([], {})
+        return
+
+    budgets, notes, errors = load_budgets_for_months(months, overrides)
     if notes:
         st.info("；".join(notes) + "。2026 年以前套用 2026 年預算僅供參考，並非當時實際預算。")
     for error in errors:

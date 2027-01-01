@@ -31,6 +31,9 @@ from utils.cloud_sync import (
     update_last_sync_time, validate_google_sheets_url
 )
 from utils.drive_sync import get_latest_csv_dataframe, get_latest_xml_dataframe
+from utils.budget_health_view import render_budget_health
+from utils.cashflow_planning_view import render_cashflow_planning
+from utils.monthly_insights_view import render_monthly_insights
 
 # ─── 頁面設定 ──────────────────────────────────────────────
 st.set_page_config(
@@ -497,8 +500,8 @@ with st.sidebar:
 
 
 # ─── 主要頁面標籤 ──────────────────────────────────────────
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "📊 月報總覽", "📝 記帳明細", "💰 預算總表", "📈 分析報表", "📅 年度總覽"
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    "📊 月報總覽", "📝 記帳明細", "💰 預算總表", "📈 分析報表", "📅 年度總覽", "🩺 預算健檢", "🎯 未來收支規劃"
 ])
 
 
@@ -510,6 +513,7 @@ with tab1:
 
     if not summary:
         st.info("📭 尚無資料，請確認預算表與 cwmoney 記帳檔案路徑正確。")
+        render_monthly_insights(records, budget_data, selected_year, selected_month, budget_used_year, today)
     else:
         # ── 頂部指標卡片 ──
         c1, c2, c3, c4, c5 = st.columns(5)
@@ -584,6 +588,8 @@ with tab1:
             """, unsafe_allow_html=True)
 
         st.markdown("<br>", unsafe_allow_html=True)
+
+        render_monthly_insights(records, budget_data, selected_year, selected_month, budget_used_year, today)
 
         # ── 透支警告 ──
         if summary["is_over_budget"]:
@@ -1056,14 +1062,14 @@ with tab5:
             col_chart1, col_chart2 = st.columns(2)
             with col_chart1:
                 fig_trend = create_yearly_income_expense_chart(active_months)
-                st.plotly_chart(fig_trend, use_container_width=True)
+                st.plotly_chart(fig_trend, width="stretch")
             with col_chart2:
                 fig_savings = create_yearly_savings_chart(active_months, savings_budget)
-                st.plotly_chart(fig_savings, use_container_width=True)
+                st.plotly_chart(fig_savings, width="stretch")
 
             # ── 年度累積趨勢 ──
             fig_cum = create_yearly_cumulative_chart(active_months)
-            st.plotly_chart(fig_cum, use_container_width=True)
+            st.plotly_chart(fig_cum, width="stretch")
 
             # ── 月度明細表 ──
             st.subheader("📋 月度收支明細")
@@ -1115,6 +1121,16 @@ with tab5:
                 st.metric("平均月結餘", f"${yr_balance / n:,.0f}")
             with avg4:
                 st.metric("平均月儲蓄", f"${yr_savings / n:,.0f}")
+
+
+# ─── 預算健檢 ──────────────────────────────────────────────
+with tab6:
+    render_budget_health(all_records, selected_year, selected_month, budget_overrides)
+
+
+# ─── 未來收支規劃 ──────────────────────────────────────────
+with tab7:
+    render_cashflow_planning(budget_data, budget_used_year, all_records, selected_year, selected_month)
 
 
 # ─── Footer ──────────────────────────────────────────────

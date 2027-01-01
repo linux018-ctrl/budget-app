@@ -6,6 +6,78 @@ import plotly.express as px
 import calendar
 
 
+def create_monthly_insights_chart(categories: list) -> go.Figure:
+    """比較當月優先關注分類的預算與已對應支出。"""
+    labels = [f"{item['project']} / {item['main_category']} / {item['sub_category']}" for item in categories]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        y=labels, x=[item["budget_total"] for item in categories], name="預算",
+        orientation="h", marker_color="#7b84db",
+        hovertemplate="預算：%{x:,.2f} 元<extra></extra>",
+    ))
+    fig.add_trace(go.Bar(
+        y=labels, x=[item["actual_total"] for item in categories], name="已對應支出",
+        orientation="h", marker_color="#d97562",
+        hovertemplate="已對應支出：%{x:,.2f} 元<extra></extra>",
+    ))
+    fig.update_layout(
+        barmode="group", height=max(220, 100 + len(categories) * 55),
+        margin=dict(l=12, r=12, t=35, b=20),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        xaxis=dict(title="新台幣", gridcolor="rgba(120,130,150,0.15)", zeroline=False),
+        yaxis=dict(title=None, autorange="reversed", automargin=True),
+    )
+    return fig
+
+
+def create_cashflow_plan_chart(monthly_data: list) -> go.Figure:
+    """繪製規劃期間的每月剩餘與相對起點的累計變化。"""
+    months = [item["month"] for item in monthly_data]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=months, y=[item["remaining"] for item in monthly_data], name="每月預估剩餘",
+        marker_color="#7b84db",
+        hovertemplate="%{x}<br>每月預估剩餘：%{y:,.0f} 元<extra></extra>",
+    ))
+    fig.add_trace(go.Scatter(
+        x=months, y=[item["cumulative_remaining"] for item in monthly_data],
+        name="累計剩餘變化", mode="lines+markers", line=dict(color="#39a6a2", width=3),
+        hovertemplate="%{x}<br>累計剩餘變化：%{y:,.0f} 元<extra></extra>",
+    ))
+    fig.update_layout(
+        height=300, margin=dict(l=12, r=12, t=35, b=20),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        yaxis=dict(title="新台幣", gridcolor="rgba(120,130,150,0.15)"),
+        xaxis=dict(title=None, type="category"), hovermode="x unified",
+    )
+    return fig
+
+
+def create_health_monthly_comparison_chart(monthly_data: list) -> go.Figure:
+    """建立健檢中已對應、非儲蓄分類的逐月預算與支出比較圖。"""
+    fig = go.Figure()
+    for label, key, color in [("預算", "budget", "#7b84db"), ("實際支出", "actual", "#39a6a2")]:
+        fig.add_trace(go.Bar(
+            x=[row["month"] for row in monthly_data],
+            y=[row[key] for row in monthly_data],
+            name=label,
+            marker_color=color,
+            hovertemplate="%{x}<br>" + label + "：%{y:,.0f} 元<extra></extra>",
+        ))
+    fig.update_layout(
+        barmode="group", height=300,
+        margin=dict(l=12, r=12, t=35, b=20),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        yaxis=dict(title="新台幣", gridcolor="rgba(120,130,150,0.15)", zeroline=False),
+        xaxis=dict(title=None, type="category"),
+        hovermode="x unified",
+    )
+    return fig
+
+
 def create_budget_vs_actual_chart(budget_vs_actual: dict, title: str = "📊 預算 vs 實際支出") -> go.Figure:
     """建立預算 vs 實際支出的水平長條圖"""
     if not budget_vs_actual:
